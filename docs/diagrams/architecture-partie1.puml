@@ -1,0 +1,47 @@
+@startuml architecture-partie1
+title E-Bank - Partie 1 : architecture microservices
+
+skinparam componentStyle rectangle
+skinparam shadowing false
+
+actor "Client REST\n(Postman / Swagger-UI / curl)" as Client
+
+node "Poste / Reseau Docker" {
+
+  component "gateway-service\nSpring Cloud Gateway :8080" as GW
+  component "discovery-service\nEureka Server :8761" as DISC
+
+  component "customer-service\nSpring Boot :8081\nREST /api/customers" as CS
+  database "H2 customer-db\n(en memoire)" as CSDB
+
+  component "ebank-service\nSpring Boot :8082\nREST /api/accounts" as ES
+  database "H2 ebank-db\n(en memoire)" as ESDB
+
+  component "customer-service\n(OpenFeign client)" as FEIGN
+}
+
+Client --> GW : HTTP /api/customers/**\n/api/accounts/**
+Client ..> CS : HTTP direct :8081\n(Swagger-UI, tests)
+Client ..> ES : HTTP direct :8082\n(Swagger-UI, tests)
+
+GW --> CS : lb://customer-service\n(Eureka + LoadBalancer)
+GW --> ES : lb://ebank-service\n(Eureka + LoadBalancer)
+
+CS --> CSDB : Spring Data JPA
+ES --> ESDB : Spring Data JPA
+
+ES --> FEIGN : @FeignClient(name="customer-service")\nGET /api/customers/{id}
+FEIGN --> CS : HTTP (LoadBalancer)
+
+CS ..> DISC : enregistrement Eureka
+ES ..> DISC : enregistrement Eureka
+GW ..> DISC : enregistrement + decouverte
+
+note right of FEIGN
+  Protege par Resilience4j :
+  @CircuitBreaker(name="customerService",
+                  fallbackMethod="fallbackCustomer")
+  fallback -> Customer(id, "Service client indisponible (fallback)", "N/A")
+end note
+
+@enduml

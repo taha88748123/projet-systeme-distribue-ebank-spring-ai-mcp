@@ -1,0 +1,76 @@
+@startuml sequence-resilience4j
+title E-Bank - Resilience4j Circuit Breaker (customerService)
+
+skinparam shadowing false
+autonumber
+
+actor Client
+participant "gateway-service" as GW
+participant "ebank-service\nEBankService" as ES
+participant "CircuitBreaker\ncustomerService" as CB
+participant "CustomerRestClient\n(OpenFeign)" as Feign
+participant "customer-service" as CS
+
+== Cas nominal ==
+Client -> GW : GET /api/accounts/1
+GW -> ES : lb://ebank-service /api/accounts/1
+ES -> CB : getAccountById(1)
+CB -> ES : execute Callable
+ES -> Feign : getCustomerById(customerId=1)
+Feign -> CS : GET /api/customers/1 (via Eureka + LoadBalancer)
+CS --> Feign : 200 {id:1, name:"John Doe", email:"john.doe@ebank.com"}
+Feign --> ES : Customer
+ES --> CB : BankAccountResponseDTO + customer
+CB --> ES : succes (state CLOSED)
+ES --> GW : 200 JSON
+GW --> Client : 200 JSON
+
+== customer-service indisponible (fallback) ==
+Client -> GW : GET /api/accounts/1
+GW -> ES : /api/accounts/1
+ES -> CB : getAccountById(1)
+CB -> ES : execute
+ES -> Feign : getCustomerById(1)
+Feign -> CS : GET /api/customers/1
+CS --> Feign : erreur connexion / timeout (ou 5xx)
+Feign --> ES : exception
+ES --> CB : exception (failure enregistre)
+CB -> ES : fallbackCustomer(1, ex)
+ES -> ES : findAccount + Customer(id, "Service client indisponible (fallback)", "N/A")
+ES --> GW : 200 JSON avec client fallback
+GW --> Client : 200 JSON
+
+== Circuit ouvert ==
+note over CB
+  slidingWindowSize=10, minimumNumberOfCalls=5,
+  failureRateThreshold=50%, waitDurationInOpenState=15s,
+  permittedNumberOfCallsInHalfOpenState=3
+end note
+Client -> GW : GET /api/accounts/1
+GW -> ES : /api/accounts/1
+ES -> CB : getAccountById(1)
+CB --> ES : CallNotPermittedException (state OPEN)\n-> fallbackCustomer(1, ex) directement (reponse rapide)
+ES --> GW : 200 JSON avec client fallback
+GW --> Client : 200 JSON
+
+== Creation de compte pendant l'ouverture ==
+Client -> GW : POST /api/accounts {customerId:1, ...}
+GW -> ES : /api/accounts
+ES -> CB : createAccount(req)
+CB --> ES : CallNotPermittedException\n-> fallbackCreateAccount(req, ex)
+ES --> GW : 503 Service Unavailable
+GW --> Client : 503 {status:503, message:"Service client indisponible ..."}
+
+== Retour a la normale ==
+note over CB : apres 15s -> HALF_OPEN\n(3 appels autorises)
+Client -> GW : GET /api/accounts/1
+GW -> ES : /api/accounts/1
+ES -> CB : getAccountById(1)
+CB -> Feign : appel autorise (HALF_OPEN)
+Feign -> CS : GET /api/customers/1
+CS --> Feign : 200 Customer
+Feign --> ES : Customer
+ES -> CB : succes -> CLOSED
+ES --> GW : 200 JSON (client enrichi)
+GW --> Client : 200 JSON
+@enduml

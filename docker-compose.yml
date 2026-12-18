@@ -1,0 +1,94 @@
+# Docker Compose - Projet Systeme Distribue E-Bank
+#
+# Prerequis : construire les jars avant le build Docker (les Dockerfiles copient target/*.jar) :
+#   cd discovery-service && mvn -B -q -DskipTests package && cd ..
+#   cd gateway-service   && mvn -B -q -DskipTests package && cd ..
+#   cd customer-service  && mvn -B -q -DskipTests package && cd ..
+#   cd ebank-service     && mvn -B -q -DskipTests package && cd ..
+#   cd ebank-bot         && mvn -B -q -DskipTests package && cd ..
+#
+# Partie 1 (socle microservices) :
+#   docker compose up --build -d
+# Partie 2 (agent IA + MCP, optionnel) :
+#   $env:OPENAI_API_KEY="sk-..."   # PowerShell (ne jamais ecrire la cle dans un fichier versionne)
+#   docker compose --profile ai up --build -d
+#
+services:
+
+  discovery-service:
+    build:
+      context: ./discovery-service
+      dockerfile: Dockerfile
+    container_name: ebank-discovery
+    ports:
+      - "8761:8761"
+
+  customer-service:
+    build:
+      context: ./customer-service
+      dockerfile: Dockerfile
+    container_name: ebank-customer
+    environment:
+      EUREKA_URL: http://discovery-service:8761/eureka/
+    depends_on:
+      - discovery-service
+    ports:
+      - "8081:8081"
+
+  ebank-service:
+    build:
+      context: ./ebank-service
+      dockerfile: Dockerfile
+    container_name: ebank-accounts
+    environment:
+      EUREKA_URL: http://discovery-service:8761/eureka/
+    depends_on:
+      - discovery-service
+      - customer-service
+    ports:
+      - "8082:8082"
+
+  gateway-service:
+    build:
+      context: ./gateway-service
+      dockerfile: Dockerfile
+    container_name: ebank-gateway
+    environment:
+      EUREKA_URL: http://discovery-service:8761/eureka/
+    depends_on:
+      - discovery-service
+      - customer-service
+      - ebank-service
+    ports:
+      - "8080:8080"
+
+  # ---------------------------------------------------------------------------
+  # Partie 2 : agent IA (profil "ai", optionnel)
+  # ---------------------------------------------------------------------------
+  ebank-bot:
+    build:
+      context: ./ebank-bot
+      dockerfile: Dockerfile
+    container_name: ebank-bot
+    profiles:
+      - ai
+    environment:
+      # Cle OpenAI : uniquement via variable d'environnement (jamais en dur)
+      OPENAI_API_KEY: ${OPENAI_API_KEY:-}
+      OPENAI_MODEL: ${OPENAI_MODEL:-gpt-4o-mini}
+      # Serveurs MCP (transport SSE expose par customer-service et ebank-service)
+      CUSTOMER_SERVICE_URL: http://customer-service:8081
+      EBANK_SERVICE_URL: http://ebank-service:8082
+      # Eureka client optionnel du bot (desactive par defaut)
+      EUREKA_CLIENT_ENABLED: "false"
+      # Bots Telegram / Discord (desactives par defaut)
+      TELEGRAM_BOT_ENABLED: ${TELEGRAM_BOT_ENABLED:-false}
+      TELEGRAM_BOT_NAME: ${TELEGRAM_BOT_NAME:-}
+      TELEGRAM_BOT_TOKEN: ${TELEGRAM_BOT_TOKEN:-}
+      DISCORD_BOT_ENABLED: ${DISCORD_BOT_ENABLED:-false}
+      DISCORD_TOKEN: ${DISCORD_TOKEN:-}
+    depends_on:
+      - customer-service
+      - ebank-service
+    ports:
+      - "8083:8083"

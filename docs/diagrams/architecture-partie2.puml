@@ -1,0 +1,62 @@
+@startuml architecture-partie2
+title E-Bank - Partie 2 : agent IA, MCP, Telegram, Discord
+
+skinparam componentStyle rectangle
+skinparam shadowing false
+
+actor "Utilisateur" as User
+actor "Client REST\n(curl / Postman)" as Rest
+actor "Utilisateur Telegram" as TGUser
+actor "Utilisateur Discord" as DCUser
+
+cloud "OpenAI API\n(gpt-4o-mini)" as OpenAI
+component "Telegram Bot API" as TG
+component "Discord Gateway (JDA)" as DC
+
+node "ebank-bot :8083" {
+  component "ChatController\nREST /api/chat" as ChatCtrl
+  component "TelegramBot\n@ConditionalOnProperty" as TelegramBot
+  component "DiscordBot\n@DiscordController" as DiscordBot
+  component "EBankAIAgent\nChatClient + ChatMemory\n+ ToolCallbackProvider" as Agent
+  component "Client MCP SSE\nspring.ai.mcp.client.sse" as McpClient
+}
+
+node "customer-service :8081" {
+  component "CustomerRestController\n/api/customers" as CSRest
+  component "CustomerMcpTools\n@Tool x4" as CSTools
+  component "Serveur MCP SSE\n/sse + /mcp/message" as CSMcp
+  database "H2 customer-db" as CSDB
+}
+
+node "ebank-service :8082" {
+  component "EBankRestController\n/api/accounts" as ESRest
+  component "BankAccountMcpTools\n@Tool x5" as ESTools
+  component "Serveur MCP SSE\n/sse + /mcp/message" as ESMcp
+  database "H2 ebank-db" as ESDB
+}
+
+User --> Rest
+Rest --> ChatCtrl : POST/GET /api/chat
+User --> TGUser
+TGUser --> TG
+TG --> TelegramBot : Long Polling
+User --> DCUser
+DCUser --> DC
+DC --> DiscordBot : MessageReceivedEvent
+
+ChatCtrl --> Agent
+TelegramBot --> Agent : chat(message, "telegram-<chatId>")
+DiscordBot --> Agent : chat(message, "discord-<userId>")
+
+Agent --> OpenAI : Chat Completions\n(+ tool calls)
+Agent --> McpClient : outils MCP
+McpClient --> CSMcp : SSE
+McpClient --> ESMcp : SSE
+CSMcp --> CSTools
+ESMcp --> ESTools
+CSTools --> CSDB
+ESTools --> ESDB
+CSTools --> CSRest : meme service metier
+ESTools --> ESRest : meme service metier
+
+@enduml

@@ -1,0 +1,219 @@
+@startuml class-diagram
+title E-Bank - diagramme de classes (Parties 1 & 2)
+
+skinparam shadowing false
+skinparam classAttributeIconSize 0
+
+package "customer-service" {
+
+  class Customer <<Entity>> {
+    - id : Long
+    - name : String
+    - email : String
+  }
+
+  class CustomerRequestDTO {
+    - name : String
+    - email : String
+  }
+
+  class CustomerResponseDTO {
+    - id : Long
+    - name : String
+    - email : String
+    + fromEntity(Customer) : CustomerResponseDTO
+  }
+
+  interface CustomerRepository <<JpaRepository>> {
+    + findByNameContainingIgnoreCaseOrEmailContainingIgnoreCase(name, email) : List<Customer>
+  }
+
+  class CustomerService {
+    + listCustomers() : List<CustomerResponseDTO>
+    + getCustomerById(id : Long) : CustomerResponseDTO
+    + createCustomer(req : CustomerRequestDTO) : CustomerResponseDTO
+    + updateCustomer(id : Long, req : CustomerRequestDTO) : CustomerResponseDTO
+    + deleteCustomer(id : Long) : void
+    + searchCustomers(keyword : String) : List<CustomerResponseDTO>
+  }
+
+  class CustomerRestController {
+    + listCustomers()
+    + getCustomerById(id)
+    + createCustomer(req)
+    + updateCustomer(id, req)
+    + deleteCustomer(id)
+    + searchCustomers(keyword)
+  }
+
+  class CustomerMcpTools <<@Component>> {
+    + listCustomers() : List<CustomerResponseDTO>
+    + getCustomerById(id : Long) : CustomerResponseDTO
+    + searchCustomers(keyword : String) : List<CustomerResponseDTO>
+    + createCustomer(name : String, email : String) : CustomerResponseDTO
+  }
+
+  class CustomerNotFoundException <<RuntimeException>>
+  class GlobalExceptionHandlerCustomer <<RestControllerAdvice>>
+  class McpConfigCustomer <<@Configuration>> {
+    + customerToolCallbackProvider(tools) : ToolCallbackProvider
+  }
+
+  CustomerRepository ..> Customer
+  CustomerService --> CustomerRepository
+  CustomerService ..> CustomerRequestDTO
+  CustomerService ..> CustomerResponseDTO
+  CustomerService ..> CustomerNotFoundException
+  CustomerRestController --> CustomerService
+  CustomerMcpTools --> CustomerService
+  McpConfigCustomer ..> CustomerMcpTools
+  GlobalExceptionHandlerCustomer ..> CustomerNotFoundException
+}
+
+package "ebank-service" {
+
+  enum AccountType {
+    CURRENT
+    SAVINGS
+  }
+
+  class BankAccount <<Entity>> {
+    - id : Long
+    - balance : double
+    - createdAt : LocalDate
+    - currency : String
+    - type : AccountType
+    - customerId : Long
+    - customer : Customer <<Transient>>
+  }
+
+  class Customer <<model>> {
+    - id : Long
+    - name : String
+    - email : String
+  }
+
+  class BankAccountRequestDTO {
+    - balance : double
+    - currency : String
+    - type : AccountType
+    - customerId : Long
+  }
+
+  class BankAccountResponseDTO {
+    - id : Long
+    - balance : double
+    - createdAt : LocalDate
+    - currency : String
+    - type : AccountType
+    - customerId : Long
+    - customer : Customer
+    + fromEntity(BankAccount) : BankAccountResponseDTO
+  }
+
+  interface BankAccountRepository <<JpaRepository>> {
+    + findByCustomerId(customerId : Long) : List<BankAccount>
+  }
+
+  interface CustomerRestClient <<@FeignClient>> {
+    + getCustomerById(id : Long) : Customer
+  }
+
+  class EBankService {
+    + listAccounts() : List<BankAccountResponseDTO>
+    + getAccountById(id : Long) : BankAccountResponseDTO
+    + fallbackCustomer(id : Long, ex : Throwable) : BankAccountResponseDTO
+    + getAccountsByCustomer(customerId : Long) : List<BankAccountResponseDTO>
+    + createAccount(req : BankAccountRequestDTO) : BankAccountResponseDTO
+    + fallbackCreateAccount(req, ex) : BankAccountResponseDTO
+    + updateAccount(id : Long, req : BankAccountRequestDTO) : BankAccountResponseDTO
+    + fallbackUpdateAccount(id, req, ex) : BankAccountResponseDTO
+    + deleteAccount(id : Long) : void
+  }
+
+  class EBankRestController {
+    + listAccounts()
+    + getAccountById(id)
+    + getAccountsByCustomer(customerId)
+    + createAccount(req)
+    + updateAccount(id, req)
+    + deleteAccount(id)
+  }
+
+  class BankAccountMcpTools <<@Component>> {
+    + listAccounts() : List<BankAccountResponseDTO>
+    + getAccountById(id : Long) : BankAccountResponseDTO
+    + getAccountsByCustomer(customerId : Long) : List<BankAccountResponseDTO>
+    + createAccount(balance, currency, type, customerId) : BankAccountResponseDTO
+    + deleteAccount(id : Long) : String
+  }
+
+  class AccountNotFoundException <<RuntimeException>>
+  class CustomerNotFoundException <<RuntimeException>>
+  class CustomerServiceUnavailableException <<RuntimeException>>
+  class McpConfigEbank <<@Configuration>>
+
+  BankAccount --> AccountType
+  BankAccount ..> Customer
+  BankAccountRepository ..> BankAccount
+  EBankService --> BankAccountRepository
+  EBankService --> CustomerRestClient
+  EBankService ..> Customer
+  EBankService ..> BankAccountRequestDTO
+  EBankService ..> BankAccountResponseDTO
+  EBankService ..> AccountNotFoundException
+  EBankService ..> CustomerNotFoundException
+  EBankService ..> CustomerServiceUnavailableException
+  EBankRestController --> EBankService
+  BankAccountMcpTools --> EBankService
+  McpConfigEbank ..> BankAccountMcpTools
+  CustomerRestClient ..> Customer
+}
+
+package "ebank-bot" {
+
+  class EBankAIAgent <<@Service>> {
+    - chatClient : ChatClient
+    + chat(message : String) : String
+    + chat(message : String, conversationId : String) : String
+    + isConfigured() : boolean
+  }
+
+  class ChatController <<@RestController>> {
+    + chat(ChatRequest) : ChatResponse
+    + chatGet(message, conversationId) : ChatResponse
+  }
+
+  class ChatRequest {
+    - message : String
+    - conversationId : String
+  }
+
+  class ChatResponse {
+    - answer : String
+  }
+
+  class TelegramBot <<@Component @ConditionalOnProperty>> {
+    + onUpdateReceived(Update) : void
+    + getBotUsername() : String
+    + getBotToken() : String
+  }
+
+  class DiscordBot <<@Component @DiscordController>> {
+    + onMessageReceived(MessageReceivedEvent) : void
+  }
+
+  class OpenAiKeyEnvironmentPostProcessor <<EnvironmentPostProcessor>>
+  class DiscordEnabledConfiguration <<@Configuration>>
+  class ChatExceptionHandler <<RestControllerAdvice>>
+
+  ChatController --> EBankAIAgent
+  TelegramBot --> EBankAIAgent
+  DiscordBot --> EBankAIAgent
+  ChatController ..> ChatRequest
+  ChatController ..> ChatResponse
+  ChatExceptionHandler ..> EBankAIAgent
+  DiscordEnabledConfiguration ..> DiscordBot : active le starter Discord\nsi discord.bot.enabled=true
+}
+
+@enduml

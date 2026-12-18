@@ -1,0 +1,28 @@
+@startuml sequence-chat-mcp
+title E-Bank - Partie 2 : question utilisateur -> agent IA -> outils MCP
+
+skinparam shadowing false
+autonumber
+
+actor Utilisateur
+participant "ChatController\n/api/chat" as Ctrl
+participant "EBankAIAgent\n(ChatClient)" as Agent
+participant "OpenAI\n(gpt-4o-mini)" as OpenAI
+participant "Client MCP SSE\n(ebank-bot)" as McpClient
+participant "customer-service\nServeur MCP /sse" as CS
+participant "ebank-service\nServeur MCP /sse" as ES
+
+Utilisateur -> Ctrl : POST /api/chat {"message":"Donne-moi les comptes du client 1"}
+Ctrl -> Agent : chat(message, conversationId)
+Agent -> OpenAI : Chat Completion + definitions des 9 outils MCP\n+ historique (ChatMemory)
+OpenAI --> Agent : tool_calls: [getAccountsByCustomer(customerId=1)]
+Agent -> McpClient : appel outil getAccountsByCustomer(1)
+McpClient -> ES : POST /mcp/message tools/call
+ES -> ES : BankAccountMcpTools.getAccountsByCustomer(1)\n-> EBankService.getAccountsByCustomer(1)
+ES --> McpClient : resultat JSON (comptes)
+McpClient --> Agent : ToolResponse
+Agent -> OpenAI : messages + resultat outil
+OpenAI --> Agent : reponse finale en francais
+Agent --> Ctrl : answer
+Ctrl --> Utilisateur : 200 {"answer":"Le client 1 possede 2 comptes : ..."}
+@enduml
